@@ -1,0 +1,707 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Muay Thai Champion 3D</title>
+<meta name="claude:search" content="Muay Thai 3D fighting game built in stages. This version shows the 3D boxing ring with red and blue corners and the two fighter positions.">
+<style>
+:root{color-scheme:dark;box-sizing:border-box;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+html,body{margin:0;height:100%;overflow:hidden;background:#0b0a10;color:#fff;font-family:system-ui,sans-serif}
+canvas{position:fixed;inset:0;display:block;touch-action:none}
+#bar{position:fixed;left:0;right:0;bottom:0;display:flex;overflow-x:auto;gap:6px;padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px))}
+#bar button{flex:none;font:inherit;font-size:13px;padding:9px 11px;border:1px solid #fff4;border-radius:8px;background:#000a;color:#fff}
+#bar button.on{background:#b51f2b}
+#status{position:fixed;left:10px;top:0;padding-top:calc(10px + env(safe-area-inset-top,0px));font-size:12px;opacity:.8}
+</style>
+</head>
+<body>
+<div id="status">กำลังโหลดสนาม…</div>
+<div id="bar"></div>
+<script>addEventListener('error',e=>{document.getElementById('status').textContent='Error: '+e.message});</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+'use strict';
+const statusEl=document.getElementById('status');
+if(!window.THREE){statusEl.textContent='โหลด Three.js ไม่สำเร็จ ลองรีเฟรชอีกครั้ง';throw new Error('no THREE');}
+
+const PI=Math.PI;
+const V=(x,y,z)=>new THREE.Vector3(x,y,z);
+const mat=(c,r=.7,m=0)=>new THREE.MeshStandardMaterial({color:c,roughness:r,metalness:m});
+function mesh(g,m,p,x=0,y=0,z=0,shadow){
+  const o=new THREE.Mesh(g,m);o.position.set(x,y,z);o.castShadow=!!shadow;p.add(o);return o;
+}
+function tex(w,h,draw){
+  const c=document.createElement('canvas');c.width=w;c.height=h;
+  draw(c.getContext('2d'),w,h);return new THREE.CanvasTexture(c);
+}
+
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+renderer.shadowMap.enabled=true;
+document.body.prepend(renderer.domElement);
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x0b0a10);
+scene.fog=new THREE.Fog(0x0b0a10,9,22);
+const camera=new THREE.PerspectiveCamera(45,1,.1,50);
+
+scene.add(new THREE.HemisphereLight(0xbfcaff,0x30201a,.65));
+const sun=new THREE.SpotLight(0xfff0d8,1.1,20,PI/4,.5);
+sun.position.set(1.5,7,2.5);
+sun.castShadow=true;
+sun.shadow.mapSize.set(1024,1024);
+sun.shadow.bias=-.0005;
+scene.add(sun);
+const rim=new THREE.DirectionalLight(0x6f86ff,.35);
+rim.position.set(-4,3,-5);
+scene.add(rim);
+
+// ---------- RING (canvas top at y=0, so fighters stand on y=0) ----------
+const HALF=3.05;
+const canvasTex=tex(1024,1024,g=>{
+  g.fillStyle='#c9c2b2';g.fillRect(0,0,1024,1024);
+  g.strokeStyle='#9d1f2a';g.lineWidth=18;g.strokeRect(50,50,924,924);
+  g.strokeStyle='#1c3f8f';g.lineWidth=10;
+  g.beginPath();g.arc(512,512,250,0,PI*2);g.stroke();
+  g.fillStyle='rgba(30,30,60,.55)';g.textAlign='center';
+  g.font='bold 80px system-ui,sans-serif';
+  g.fillText('MUAY THAI',512,495);g.fillText('CHAMPION',512,590);
+});
+canvasTex.anisotropy=4;
+const side=mat(0x14265c,.8);
+const topMat=new THREE.MeshStandardMaterial({map:canvasTex,roughness:.95});
+const deck=mesh(new THREE.BoxGeometry(HALF*2+.7,.7,HALF*2+.7),[side,side,topMat,side,side,side],scene,0,-.35,0);
+deck.receiveShadow=true;
+const floor=mesh(new THREE.PlaneGeometry(50,50),mat(0x15121a,1),scene,0,-.7,0);
+floor.rotation.x=-PI/2;
+
+const postGeo=new THREE.CylinderGeometry(.07,.07,1.5,12);
+const padGeo=new THREE.BoxGeometry(.2,1.15,.2);
+const steel=mat(0x999999,.35,.8);
+// near-left is red (player), far-right is blue (AI), the other two white
+for(const[x,z,c]of[[-1,1,0xb51f2b],[1,-1,0x173f9b],[-1,-1,0xe8e8e8],[1,1,0xe8e8e8]]){
+  mesh(postGeo,steel,scene,x*HALF,.75,z*HALF,true);
+  mesh(padGeo,mat(c,.6),scene,x*(HALF-.07),.82,z*(HALF-.07),true).rotation.y=PI/4;
+}
+const ropeGeo=new THREE.CylinderGeometry(.025,.025,HALF*2,8);
+[[.42,0xb51f2b],[.72,0xeeeeee],[1.02,0xeeeeee],[1.32,0x173f9b]].forEach(([y,c])=>{
+  const m=mat(c,.5);
+  for(const s of[-1,1]){
+    // the near rope is left out so it never covers the player
+    if(s<0)mesh(ropeGeo,m,scene,0,y,s*HALF).rotation.z=PI/2;
+    mesh(ropeGeo,m,scene,s*HALF,y,0).rotation.x=PI/2;
+  }
+});
+
+// crowd: one instanced draw call
+const crowd=new THREE.InstancedMesh(new THREE.SphereGeometry(.2,8,6),new THREE.MeshLambertMaterial({color:0xffffff}),360);
+const dummy=new THREE.Object3D(),col=new THREE.Color();
+for(let i=0;i<crowd.count;i++){
+  const row=i%4,n=Math.floor(i/4)/90,a=PI*.5+n*PI*2;
+  const r=6+row*.9;
+  dummy.position.set(Math.cos(a)*r,-.2+row*.35,Math.sin(a)*r);
+  dummy.updateMatrix();
+  crowd.setMatrixAt(i,dummy.matrix);
+  crowd.setColorAt(i,col.setHSL((i*.618)%1,.25,.18));
+}
+scene.add(crowd);
+
+// fighter positions for step 2
+const SPOTS={player:V(0,0,.6),ai:V(0,0,-.6)};
+for(const[p,c]of[[SPOTS.player,0xff3b47],[SPOTS.ai,0x3b78ff]]){
+  const m=mesh(new THREE.RingGeometry(.24,.3,32),new THREE.MeshBasicMaterial({color:c}),scene,p.x,.005,p.z);
+  m.rotation.x=-PI/2;
+}
+
+// ---------- ORIGINAL FIGHTER MODEL (unchanged) ----------
+const R=Math.random;
+const sph=new THREE.SphereGeometry(1,24,18);
+const sphLo=new THREE.SphereGeometry(1,12,8);
+const pores=tex(128,128,g=>{
+  g.fillStyle='#fff';g.fillRect(0,0,128,128);
+  for(let i=0;i<1400;i++){g.fillStyle=`rgba(120,50,20,${R()*.09})`;g.fillRect(R()*128,R()*128,2,2);}
+});
+function ball(p,m,r,x,y,z,sx=1,sy=1,sz=1){
+  const o=mesh(r<.06?sphLo:sph,m,p,x,y,z,true);
+  o.scale.set(r*sx,r*sy,r*sz);return o;
+}
+function lathe(p,m,pts,sz=1){
+  const o=mesh(new THREE.LatheGeometry(pts.map(a=>new THREE.Vector2(a[0],a[1])),18),m,p,0,0,0,true);
+  o.scale.z=sz;return o;
+}
+// bumps: [angle, height, angle width, y width, size]
+function muscle(p,m,pts,sz,bumps,seg=28){
+  const v=[],top=pts.length-1,N=36;
+  const y0=pts[0][1],y1=pts[top][1];
+  for(let i=0,k=0;i<=N;i++){
+    const y=y0+(y1-y0)*i/N;
+    while(k<top-1&&y>pts[k+1][1])k++;
+    const a=pts[k],b=pts[k+1];
+    v.push(new THREE.Vector2(a[0]+(b[0]-a[0])*(y-a[1])/(b[1]-a[1]),y));
+  }
+  const g=new THREE.LatheGeometry(v,seg,PI);
+  const P=g.attributes.position,col=[];
+  for(let i=0;i<P.count;i++){
+    const x=P.getX(i),y=P.getY(i),z=P.getZ(i);
+    const r=Math.hypot(x,z),an=Math.atan2(x,z);
+    let d=0,dark=0;
+    for(const[ba,by,wa,wy,h]of bumps){
+      const da=Math.atan2(Math.sin(an-ba),Math.cos(an-ba));
+      const e=h*Math.exp(-((da/wa)**2+((y-by)/wy)**2));
+      d+=e;
+      if(h<0)dark-=e;
+    }
+    const k=r>.02?(r+d)/r:1;
+    P.setXYZ(i,x*k,y,z*k);
+    const c=1-Math.min(.3,dark*13);
+    col.push(c,c*.95,c*.93);
+  }
+  g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
+  g.computeVertexNormals();
+  const n=g.attributes.normal;
+  const a=new THREE.Vector3();
+  const last=seg*v.length;
+  for(let j=0;j<v.length;j++){
+    a.set(n.getX(j)+n.getX(last+j),n.getY(j)+n.getY(last+j),n.getZ(j)+n.getZ(last+j)).normalize();
+    n.setXYZ(j,a.x,a.y,a.z);
+    n.setXYZ(last+j,a.x,a.y,a.z);
+  }
+  const o=mesh(g,m,p,0,0,0,true);
+  o.scale.z=sz;
+  o.userData.radius=(an,y)=>{
+    let k=0;
+    while(k<top-1&&y>pts[k+1][1])k++;
+    const a=pts[k],b=pts[k+1];
+    let r=a[0]+(b[0]-a[0])*(y-a[1])/(b[1]-a[1]);
+    for(const[ba,by,wa,wy,h]of bumps){
+      const da=Math.atan2(Math.sin(an-ba),Math.cos(an-ba));
+      r+=h*Math.exp(-((da/wa)**2+((y-by)/wy)**2));
+    }
+    return r;
+  };
+  return o;
+}
+function band(limb,m,tube,y){
+  const g=new THREE.TorusGeometry(1,tube,8,64);
+  const P=g.attributes.position;
+  g.rotateX(PI/2);
+  for(let i=0;i<P.count;i++){
+    const x=P.getX(i),dy=P.getY(i),z=P.getZ(i);
+    const an=Math.atan2(x,z);
+    const r=limb.userData.radius(an,y+dy)+tube+.0025+(Math.hypot(x,z)-1);
+    P.setXYZ(i,Math.sin(an)*r,y+dy,Math.cos(an)*r);
+  }
+  g.computeVertexNormals();
+  return mesh(g,m,limb.parent,0,0,0,true);
+}
+function torsoShape(){
+  const b=[[0,.4,.09,.07,-.022],[0,.17,.08,.11,-.014],[PI,.3,.1,.17,-.024],[0,.53,.15,.025,-.008]];
+  for(const s of[-1,1]){
+    b.push(
+      [s*.5,.4,.42,.062,.042],[s*.3,.318,.28,.016,-.018],[s*.8,.335,.22,.02,-.012],
+      [s*.25,.122,.22,.013,-.009],[s*.25,.19,.22,.013,-.009],[s*.26,.258,.22,.014,-.009],
+      [s*.23,.088,.17,.026,.011],[s*.23,.156,.17,.026,.013],[s*.24,.224,.17,.027,.013],
+      [s*.52,.16,.09,.1,-.012],[s*1,.15,.3,.08,.012],[s*1.95,.31,.45,.11,.055],
+      [s*2.6,.4,.3,.055,.022],[s*1.85,.515,.6,.035,.035],[s*2.55,.25,.22,.08,-.012]
+    );
+  }
+  return b;
+}
+function joint(p,x,y,z){
+  const g=new THREE.Group();g.position.set(x,y,z);p.add(g);return g;
+}
+function ring(p,m,r,t,y,sz=1){
+  const o=mesh(new THREE.TorusGeometry(r,t,6,20),m,p,0,y,0);
+  o.rotation.x=PI/2;o.scale.y=sz;return o;
+}
+function merge(g){
+  const by=new Map();
+  for(const o of [...g.children]){
+    if(o.isMesh&&!o.isInstancedMesh){
+      if(!by.has(o.material))by.set(o.material,[]);
+      by.get(o.material).push(o);
+    }else merge(o);
+  }
+  for(const[m,list]of by){
+    if(list.length<2)continue;
+    const data={position:[],normal:[],uv:[],color:[]};
+    for(const o of list){
+      o.updateMatrix();
+      const q=(o.geometry.index?o.geometry.toNonIndexed():o.geometry.clone()).applyMatrix4(o.matrix);
+      for(const k in data){
+        if(q.attributes[k]){for(const x of q.attributes[k].array){data[k].push(x);}}
+      }
+      q.dispose();
+      g.remove(o);
+    }
+    const geo=new THREE.BufferGeometry();
+    const n=data.position.length/3;
+    for(const k in data){
+      const size=k=='uv'?2:3;
+      if(data[k].length==n*size){geo.setAttribute(k,new THREE.Float32BufferAttribute(data[k],size));}
+    }
+    mesh(geo,m,g,0,0,0,list[0].castShadow);
+  }
+}
+function makeFighter(color,trim){
+  const skin=mat(0xc98a62,.48);
+  const lip=mat(0x8d4a40,.45);
+  const hair=mat(0x120c0b,.6);
+  const cloth=mat(color,.45,.15);
+  const wrap=mat(0xeee6d5);
+  const tr=mat(trim,.3,.75);
+  const white=mat(0xffffff);
+  const f={cloth};
+  skin.map=pores;
+  cloth.side=THREE.DoubleSide;
+  const body=skin.clone();
+  body.vertexColors=true;
+  const shortTex=tex(256,128,g=>{
+    g.fillStyle='#b4b4b4';g.fillRect(0,0,256,128);
+    g.fillStyle='#fff';
+    for(let x=8;x<256;x+=32){
+      g.beginPath();g.moveTo(x,6);g.lineTo(x+9,18);g.lineTo(x,30);g.lineTo(x-9,18);g.fill();
+    }
+    g.fillRect(0,34,256,4);
+    g.fillRect(0,116,256,8);
+    g.strokeStyle=trim>0xd00000&&color>0x800000?'#ffd36a':'#dde6ee';
+    g.lineWidth=5;
+    for(let x=0;x<256;x+=64){
+      g.beginPath();g.moveTo(x,120);
+      g.bezierCurveTo(x+70,100,x-5,70,x+32,35);
+      g.bezierCurveTo(x+69,70,x-6,100,x+64,120);
+      g.stroke();
+    }
+  });
+  cloth.map=shortTex;
+  const root=f.root=new THREE.Group();
+  scene.add(root);
+  const hips=f.hips=joint(root,0,.92,0);
+  lathe(hips,cloth,[[.01,-.14],[.19,-.1],[.2,.02],[.165,.14]],.75);
+  ring(hips,tr,.172,.025,.13,.75);
+  ring(hips,cloth,.175,.03,.09,.75);
+  const sp=f.spine=joint(hips,0,.1,0);
+  muscle(sp,body,[[.152,0],[.142,.1],[.175,.25],[.228,.39],[.215,.48],[.1,.555],[.01,.575]],.66,torsoShape(),48);
+  const neck=f.neck=joint(sp,0,.54,0);
+  mesh(new THREE.CylinderGeometry(.07,.085,.12,12),skin,neck,0,.04,0);
+  ball(neck,skin,.135,0,.2,.01,.93,1.08,.98);
+  ball(neck,skin,.08,0,.13,.055,1.05,.7,.9);
+  ball(neck,skin,.028,0,.185,.145,.8,1.2,1);
+  for(const s of[-1,1]){
+    ball(neck,white,.024,s*.048,.22,.125,1.2,.7,.5);
+    ball(neck,hair,.012,s*.048,.22,.138);
+    ball(neck,hair,.035,s*.05,.253,.123,1.2,.22,.4).rotation.z=s*.22;
+    ball(neck,skin,.035,s*.128,.2,0,.4,1,.7);
+  }
+  ball(neck,hair,.03,0,.135,.128,1.3,.22,.4);
+  ball(neck,hair,.148,0,.245,-.02,1,.9,1);
+  const spike=new THREE.ConeGeometry(.045,.13,5);
+  for(let i=0;i<26;i++){
+    const a=i*2.4,h=.35+(i%9)*.1;
+    const d=V(Math.cos(a)*Math.sin(h),Math.cos(h),Math.sin(a)*Math.sin(h)*.9-.18).normalize();
+    const c=mesh(spike,hair,neck,d.x*.14,.25+d.y*.13,d.z*.14-.02);
+    c.quaternion.setFromUnitVectors(V(0,1,0),d.add(V(0,-.2,.35)).normalize());
+  }
+  ball(neck,lip,.026,0,.127,.13,1.35,.3,.45);
+  ball(neck,skin,.018,0,.215,.137,.7,1.7,.9);
+  ball(neck,skin,.06,0,.092,.075,1,.6,.8);
+  const mk=f.mongkon=joint(neck,0,.3,0);
+  ring(mk,tr,.15,.018,0);
+  ring(mk,cloth,.15,.014,.028);
+  const tail=mesh(new THREE.CylinderGeometry(.008,.018,.3,6),tr,mk,0,-.02,-.24);
+  tail.rotation.x=1.1;
+  for(const s of[1,-1]){
+    const k=s>0?'l':'r';
+    const sh=f[k+'a']=joint(sp,s*.265,.45,0);
+    const arm=muscle(sh,body,
+      [[.01,-.31],[.052,-.3],[.064,-.22],[.07,-.12],[.086,-.025],[.072,.038],[.01,.072]],1,
+      [[s*PI/2,-.015,1.2,.055,.024],[s*PI/2,-.092,1,.016,-.012],[0,-.17,.9,.06,.027],[PI,-.14,.9,.075,.022]]);
+    (f.bands=f.bands||[]).push([arm,band(arm,cloth,.014,-.15),band(arm,tr,.007,-.175)]);
+    const el=f[k+'e']=joint(sh,0,-.3,0);
+    ball(el,skin,.051,0,0,0);
+    muscle(el,body,[[.038,-.25],[.048,-.18],[.063,-.08],[.052,.015]],1,
+      [[s*.9,-.065,1,.055,.018],[-s*.8,-.08,.9,.06,.012],[0,-.14,.18,.07,-.006]]);
+    lathe(el,wrap,[[.05,-.29],[.047,-.2]]);
+    const gl=f[k+'g']=joint(el,0,-.33,0);
+    ball(gl,cloth,.1,0,-.015,.01,.95,1.15,1.05);
+    ball(gl,cloth,.048,-s*.072,0,.04,1,1.4,1);
+    ring(gl,wrap,.058,.022,.085);
+    const th=f[k+'l']=joint(hips,s*.11,-.04,0);
+    muscle(th,body,[[.058,-.43],[.072,-.32],[.102,-.15],[.09,.02]],1,
+      [[0,-.28,.6,.08,.022],[s*1.4,-.27,.7,.09,.014],[-s*.6,-.36,.45,.035,.022],[PI,-.3,.8,.08,.017],[s*.6,-.31,.12,.08,-.009]]);
+    lathe(th,cloth,[[.135,-.25],[.125,-.1],[.105,.04]]);
+    ring(th,tr,.135,.012,-.25);
+    const kn=f[k+'k']=joint(th,0,-.43,0);
+    ball(kn,skin,.057,0,0,.002);
+    muscle(kn,body,[[.038,-.4],[.048,-.29],[.066,-.12],[.058,.015]],1,
+      [[PI-.5,-.11,.5,.065,.028],[PI+.5,-.13,.5,.07,.024],[PI,-.12,.12,.08,-.01],[0,-.2,.2,.1,.006]]);
+    lathe(kn,wrap,[[.046,-.42],[.05,-.36],[.054,-.28]]);
+    const ft=f[k+'f']=joint(kn,0,-.43,0);
+    ball(ft,wrap,.052,0,0,0);
+    ball(ft,skin,.06,0,-.025,.075,.85,.55,1.9);
+    for(let i=0;i<4;i++){ball(ft,skin,.02,(i-1.5)*.025,-.038,.18);}
+  }
+  root.scale.setScalar(1.08);
+  merge(root);
+  return f;
+}
+// ---------- place both fighters in guard stance ----------
+// ---------- POSES: glove target + elbow hint, in spine space (x mirrored per side) ----------
+// The same two-bone solver can take MediaPipe wrist/elbow positions later.
+const POSE={
+  guard:{hand:V(.15,.62,.19),pole:V(.35,-1,0),spine:.04,neck:.06},
+  block:{hand:V(.085,.76,.30),pole:V(-.15,-1,.3),spine:.2,neck:.26}
+};
+const UPPER=.3,FORE=.33;
+function solveArm(shoulder,elbow,hand,pole){
+  const d=hand.clone().sub(shoulder.position);
+  const L=THREE.MathUtils.clamp(d.length(),.08,UPPER+FORE-.005);
+  const n=d.normalize();
+  const side=pole.clone().addScaledVector(n,-pole.dot(n)).normalize();
+  const cos=THREE.MathUtils.clamp((UPPER*UPPER+L*L-FORE*FORE)/(2*UPPER*L),-1,1);
+  const upper=n.clone().multiplyScalar(cos).addScaledVector(side,Math.sqrt(1-cos*cos));
+  const fore=n.multiplyScalar(L).addScaledVector(upper,-UPPER).normalize();
+  // elbow is a pure hinge: local +z is the direction it folds toward
+  const z=fore.clone().addScaledVector(upper,-fore.dot(upper)).normalize();
+  const y=upper.clone().negate();
+  shoulder.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(y.clone().cross(z),y,z));
+  elbow.rotation.set(-upper.angleTo(fore),0,0);
+}
+function setPose(f,b){
+  const G=POSE.guard,B=POSE.block,mix=(x,y)=>x+(y-x)*b;
+  f.spine.rotation.set(mix(G.spine,B.spine),0,0);
+  f.neck.rotation.set(mix(G.neck,B.neck),0,0);
+  for(const[k,s]of[['l',1],['r',-1]]){
+    const hand=G.hand.clone().lerp(B.hand,b),pole=G.pole.clone().lerp(B.pole,b);
+    hand.x*=s;pole.x*=s;
+    solveArm(f[k+'a'],f[k+'e'],hand,pole);
+    f[k+'g'].rotation.set(0,0,0);
+  }
+}
+function place(f,spot,turn){
+  f.root.position.set(spot.x,.042,spot.z); // .042 keeps the soles on the canvas
+  f.root.rotation.y=turn;
+  setPose(f,0);
+}
+const player=makeFighter(0xb51f2b,0xffc94a);
+const enemy=makeFighter(0x173f9b,0xeeeeee);
+place(player,SPOTS.player,PI);
+place(enemy,SPOTS.ai,0);
+
+// ---------- STEP 3: joint test ----------
+// w goes 0..1..0, s goes -1..1
+const TESTS=[
+  ['การ์ด',()=>{}],
+  ['บล็อก',()=>{}],
+  ['ไหล่ซ้าย',(f,w)=>f.la.rotation.x-=w*.9],
+  ['ไหล่ขวา',(f,w)=>f.ra.rotation.x-=w*.9],
+  ['กางศอก',(f,w)=>{const z=V(0,0,1),q=new THREE.Quaternion();f.la.quaternion.premultiply(q.setFromAxisAngle(z,w*.9));f.ra.quaternion.premultiply(q.setFromAxisAngle(z,-w*.9));}],
+  ['ศอกซ้าย',(f,w)=>f.le.rotation.x+=w*2.1],
+  ['ศอกขวา',(f,w)=>f.re.rotation.x+=w*2.1],
+  ['หมัดซ้าย',(f,w)=>punch(f,'l',1,w)],
+  ['หมัดขวา',(f,w)=>punch(f,'r',-1,w)],
+  ['ข้อมือ',(f,w,s)=>{f.lg.rotation.x=s*.7;f.rg.rotation.x=s*.7;}],
+  ['บิดตัว',(f,w,s)=>f.spine.rotation.y=s*.6],
+  ['โยกตัว',(f,w,s)=>f.spine.rotation.z=s*.35],
+  ['ก้มตัว',(f,w)=>f.spine.rotation.x+=w*.5],
+  ['คอ',(f,w,s)=>f.neck.rotation.y=s*.7],
+  ['ขา/เข่า',(f,w,s)=>{const k=s>0?'l':'r';f[k+'l'].rotation.x=-Math.abs(s)*1.1;f[k+'k'].rotation.x=Math.abs(s)*1.5;}]
+];
+let test=0,who=player,started=0;
+// First-person glove placement: where each glove should appear on screen
+// x,y: -1..1 from screen centre, d: metres in front of the camera
+const VIEW={
+  wide:{guard:{x:.44,y:-.34,d:.72,size:1}},
+  tall:{guard:{x:.62,y:-.24,d:.85,size:.85}}
+};
+const VIEW_TILT=new THREE.Euler(-.23,0,0);
+function viewArms(b){
+  const G=(camera.aspect<1?VIEW.tall:VIEW.wide).guard,B=POSE.block;
+  const t=Math.tan(camera.fov*PI/360),d=G.d;
+  player.root.updateMatrixWorld(true);
+  player.viewHand={};
+  // model faces away from the camera, so its left side (s=+1) is screen left
+  for(const[k,s]of[['l',1],['r',-1]]){
+    const p=V(-s*G.x*d*t*camera.aspect,G.y*d*t,-d).applyEuler(VIEW_TILT).add(camera.position);
+    // guard is placed on screen; block is the first first-person version: the body pose in front of the face
+    const hand=player.spine.worldToLocal(p).lerp(V(B.hand.x*s,B.hand.y,B.hand.z),b);
+    player.viewHand[k]=hand;
+    solveArm(player[k+'a'],player[k+'e'],hand,V(s*.7,-1,0).lerp(V(s*B.pole.x,B.pole.y,B.pole.z),b));
+    player[k+'g'].scale.setScalar(G.size+(1-G.size)*b); // player gloves only; the AI is untouched
+  }
+}
+function punch(f,k,s,w){
+  w=w*w*w;
+  const G=POSE.guard;
+  const hand=(f===player?f.viewHand[k].clone():V(G.hand.x*s,G.hand.y,G.hand.z)).lerp(V(.03*s,.64,.6),w);
+  const pole=V(G.pole.x*s,G.pole.y,G.pole.z).lerp(V(s,-.5,0),w);
+  f.spine.rotation.y=-s*w*.3;
+  solveArm(f[k+'a'],f[k+'e'],hand,pole);
+}
+let goal=0,blend=0,last=performance.now();
+function rest(f){
+  for(const j of['ll','rl','lk','rk'])f[j].rotation.set(0,0,0);
+  setPose(f,f===who?blend:0);
+  f.spine.position.y=.1+Math.sin(performance.now()/1000*2.2)*.005;
+}
+function animate(now){
+  blend+=(goal-blend)*(1-Math.exp(-Math.min(.1,Math.max(0,now-last)/1000)*12));
+  last=now;
+  rest(player);rest(enemy);
+  followHead(now);
+  viewArms(who===player?blend:0);
+  const t=Math.max(0,now-started)/1000*2.5;
+  TESTS[test][1](who,(1-Math.cos(t))/2,Math.sin(t));
+  if(window.trackArms)trackArms(now);
+}
+const bar=document.getElementById('bar');
+function button(label,onClick){
+  const b=document.createElement('button');b.textContent=label;b.onclick=()=>onClick(b);bar.append(b);return b;
+}
+const testButtons=TESTS.map(([name],i)=>button(name,b=>{
+  test=i;started=performance.now();goal=name==='บล็อก'?1:0;
+  testButtons.forEach(x=>x.classList.toggle('on',x===b));
+}));
+testButtons[0].classList.add('on');
+button('ทดสอบ: PLAYER',b=>{
+  rest(who);who=who===player?enemy:player;
+  b.textContent='ทดสอบ: '+(who===player?'PLAYER':'AI');
+});
+
+// ---------- FIRST PERSON VIEW ----------
+// hide the player's own body; only the arms (shoulder joints and below) stay visible
+for(const g of[player.hips,player.spine])for(const o of g.children)if(o.isMesh)o.visible=false;
+for(const j of['neck','ll','rl'])player[j].visible=false;
+
+let lookX=0,lookY=0,drag=null;
+const el=renderer.domElement;
+el.addEventListener('pointerdown',e=>{drag=e;el.setPointerCapture(e.pointerId);});
+el.addEventListener('pointerup',()=>drag=null);
+el.addEventListener('pointercancel',()=>drag=null);
+el.addEventListener('pointermove',e=>{
+  if(!drag)return;
+  lookY=THREE.MathUtils.clamp(lookY+(e.clientX-drag.clientX)*.004,-.6,.6);
+  lookX=THREE.MathUtils.clamp(lookX+(e.clientY-drag.clientY)*.004,-.35,.35);
+  drag=e;
+});
+button('มองตรง',()=>{lookX=lookY=0;});
+
+camera.near=.05;
+camera.rotation.order='YXZ';
+function followHead(now){
+  player.root.updateMatrixWorld(true);
+  const head=player.neck.localToWorld(V(0,.2,0));
+  const t=now/1000;
+  camera.position.set(head.x+Math.sin(t*1.1)*.005,head.y+.16+Math.sin(t*2.2)*.005,head.z+.4);
+  camera.rotation.set(-.23+lookX,lookY,0);
+}
+function resize(){
+  const w=innerWidth,h=innerHeight;
+  renderer.setSize(w,h);
+  camera.aspect=w/h;
+  camera.fov=camera.aspect<1?75:60;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize',resize);
+resize();
+
+let frames=0,since=performance.now();
+renderer.setAnimationLoop(now=>{
+  animate(now);
+  followHead(now);
+  renderer.render(scene,camera);
+  frames++;
+  if(now-since>1000){
+    statusEl.textContent=`มุมมองบุคคลที่ 1 · ${Math.round(frames*1000/(now-since))} FPS · ${renderer.info.render.calls} draw calls`;
+    frames=0;since=now;
+  }
+});
+</script>
+<!-- ---------- STEP 4: webcam + MediaPipe Pose (tracking only, does not move the fighter) ---------- -->
+<style>
+#cam{position:fixed;right:6px;top:calc(34px + env(safe-area-inset-top,0px));width:27vw;max-width:180px;pointer-events:none}
+#cam[hidden]{display:none}
+#camview{position:relative;transform:scaleX(-1);background:#000;border:1px solid #fff6;border-radius:8px;overflow:hidden}
+#camview video{display:block;width:100%}
+#camview canvas{position:absolute;inset:0;width:100%;height:100%}
+#camtext{white-space:pre-line;font-size:10px;background:#000b;padding:4px 6px;border-radius:6px;margin-top:4px}
+</style>
+<div id="cam" hidden><div id="camview"><video playsinline muted></video><canvas></canvas></div><div id="camtext" role="status"></div></div>
+<script>
+(()=>{
+const CDN='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35';
+const MODEL='https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+// head, shoulders, elbows, wrists, hips, knees, ankles
+const IDS=[0,11,12,13,14,15,16,23,24,25,26,27,28];
+const LINES=[[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28]];
+const panel=document.getElementById('cam'),video=panel.querySelector('video'),cv=panel.querySelector('canvas'),text=document.getElementById('camtext');
+const g=cv.getContext('2d');
+let model=null,stream=null,session=0,filters={};
+
+// One Euro filter: steady when still, little lag when moving fast
+function oneEuro(minCut=1.5,beta=5){
+  let x=null,dx=0,t=0;
+  const a=(cut,dt)=>1/(1+1/(2*Math.PI*cut*dt));
+  return (v,now)=>{
+    if(x===null){x=v;t=now;return v;}
+    const dt=Math.max(.001,(now-t)/1000);t=now;
+    dx+=a(1,dt)*((v-x)/dt-dx);
+    return x+=a(minCut+beta*Math.abs(dx),dt)*(v-x);
+  };
+}
+function smooth(list,key,now){
+  return list.map((p,i)=>{
+    const f=filters[key+i]||(filters[key+i]=[oneEuro(),oneEuro(),oneEuro()]);
+    return {x:f[0](p.x,now),y:f[1](p.y,now),z:f[2](p.z,now),visibility:p.visibility};
+  });
+}
+async function loadModel(){
+  const lib=await import(CDN+'/vision_bundle.mjs');
+  const files=await lib.FilesetResolver.forVisionTasks(CDN+'/wasm');
+  const make=delegate=>lib.PoseLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:MODEL,delegate},runningMode:'VIDEO',numPoses:1});
+  return make('GPU').catch(()=>make('CPU'));
+}
+function draw(points){
+  g.clearRect(0,0,cv.width,cv.height);
+  if(!points)return;
+  const ok=i=>points[i].visibility>.5,X=i=>points[i].x*cv.width,Y=i=>points[i].y*cv.height;
+  g.lineWidth=cv.width/100;g.strokeStyle='#3f8';g.fillStyle='#ff0';
+  for(const[a,b]of LINES)if(ok(a)&&ok(b)){g.beginPath();g.moveTo(X(a),Y(a));g.lineTo(X(b),Y(b));g.stroke();}
+  for(const i of IDS)if(ok(i)){g.beginPath();g.arc(X(i),Y(i),cv.width/70,0,7);g.fill();}
+}
+function report(points){
+  const seen=(...ids)=>ids.every(i=>points[i].visibility>.5);
+  if(!points||!seen(11,12))return 'ไม่พบร่างกาย';
+  return 'พบร่างกาย · แขน'+(seen(13,14,15,16)?'✓':'✗')+' สะโพก'+(seen(23,24)?'✓':'✗')+' ขา'+(seen(25,26,27,28)?'✓':'✗');
+}
+function loop(id){
+  let seenTime=-1,next=0;
+  const step=()=>{
+    if(id!==session)return;
+    if(video.readyState>=2&&video.currentTime!==seenTime&&performance.now()>=next){
+      seenTime=video.currentTime;
+      if(cv.width!==video.videoWidth||cv.height!==video.videoHeight){cv.width=video.videoWidth;cv.height=video.videoHeight;}
+      const now=performance.now();
+      try{
+        const r=model.detectForVideo(video,now);
+        let points=null;
+        if(r.landmarks.length){
+          points=smooth(r.landmarks[0],'i',now);
+          window.poseData={time:now,image:points,world:smooth(r.worldLandmarks[0],'w',now)}; // for step 5
+        }else{filters={};window.poseData=null;}
+        const cost=performance.now()-now;next=performance.now()+Math.min(150,Math.max(cost,66-cost)); // leave time to render
+        draw(points);text.textContent=report(points)+(window.armStatus||'\nแขนไม่เชื่อมต่อ');
+      }catch(e){stop();panel.hidden=false;text.textContent='ตรวจจับผิดพลาด: '+e.message;return;}
+    }
+    requestAnimationFrame(step);
+  };
+  step();
+}
+function stop(){
+  session++;
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  stream=null;video.srcObject=null;filters={};window.poseData=null;draw(null);if(window.resetArms)resetArms();
+  panel.hidden=true;button.classList.remove('on');button.textContent='เปิดกล้อง';
+}
+async function start(){
+  const id=++session;
+  panel.hidden=false;button.classList.add('on');button.textContent='ปิดกล้อง';
+  text.textContent='กำลังขออนุญาตกล้อง…';
+  try{
+    if(!navigator.mediaDevices)throw new Error('ต้องเปิดผ่าน HTTPS');
+    const s=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:'user',width:{ideal:640},height:{ideal:480}}});
+    if(id!==session){s.getTracks().forEach(t=>t.stop());return;}
+    stream=s;video.srcObject=s;await video.play();
+    text.textContent='กำลังโหลดตัวตรวจจับ…';
+    if(!model)model=loadModel().catch(e=>{model=null;throw e;});
+    const m=await model;
+    if(id!==session)return;
+    model=m;loop(id);
+  }catch(e){
+    if(id!==session)return;
+    stop();panel.hidden=false;
+    text.textContent=e.name==='NotAllowedError'?'ไม่ได้รับอนุญาตให้ใช้กล้อง':'เปิดกล้องไม่สำเร็จ: '+e.message;
+  }
+}
+const button=document.createElement('button');
+button.textContent='เปิดกล้อง';
+button.onclick=()=>stream||button.classList.contains('on')?stop():start();
+document.getElementById('bar').prepend(button);
+})();
+</script>
+<script>
+// ---------- STEP 5: real arm movement -> offsets added to the game GUARD (PLAYER only) ----------
+(()=>{
+// s: model side (+1 = left), ids: shoulder, elbow, wrist
+const arms=[{k:'l',s:1,ids:[11,13,15]},{k:'r',s:-1,ids:[12,14,16]}];
+const SPAN=1500; // ms of guard, standing in place, before the personal baseline is taken
+function reset(){for(const a of arms)Object.assign(a,{base:null,buf:[],len:0,w:0,hand:V(0,0,0),elbow:V(0,0,0),goalHand:V(0,0,0),goalElbow:V(0,0,0),seen:-1e9});window.armStatus='';}
+// MediaPipe world (x = person's left, y down, -z toward camera) -> model space
+const toModel=p=>V(p.x,-p.y,-p.z);
+function read(a,d,now){
+  const [sh,el,wr]=a.ids.map(i=>d.world[i]);
+  if(![sh,el,wr].every(p=>p.visibility>.5))return;
+  const S=toModel(sh),E=toModel(el).sub(S),W=toModel(wr).sub(S);
+  const len=E.length()+W.clone().sub(E).length();
+  a.len=a.len?a.len+(len-a.len)*.1:len;
+  if(!a.base){
+    // hand up near the shoulder; loose enough for jittery real tracking
+    if(W.y>E.y+.05&&W.y>-.12&&W.length()<len*.75){
+      const l=d.image[11],r=d.image[12];
+      if(a.buf.length&&now-a.buf[a.buf.length-1].t>500)a.buf=[];
+      a.buf.push({t:now,w:W.clone().divideScalar(len),e:E.clone().normalize(),len,x:(l.x+r.x)/2,y:(l.y+r.y)/2});
+    }
+    while(a.buf.length&&now-a.buf[0].t>SPAN)a.buf.shift();
+    const n=a.buf.length;
+    if(n>=6&&now-a.buf[0].t>=SPAN*.8){
+      const mean=k=>a.buf.reduce((m,f)=>m.add(f[k]),V(0,0,0)).divideScalar(n),wrist=mean('w');
+      const still=a.buf.reduce((m,f)=>m+Math.hypot(f.w.x-wrist.x,f.w.y-wrist.y),0)/n<.12;
+      const range=k=>Math.max(...a.buf.map(f=>f[k]))-Math.min(...a.buf.map(f=>f[k]));
+      if(still&&range('x')<.06&&range('y')<.06)a.base={wrist,elbow:mean('e').normalize(),len:a.buf.reduce((m,f)=>m+f.len,0)/n};
+    }
+  }
+  // arms follow at once with a typical guard as baseline; the personal one replaces it when ready
+  const base=a.base||{wrist:V(-.1*a.s,0,.4),elbow:V(.25*a.s,-.9,.35).normalize(),len:a.len};
+  a.seen=now;
+  const h=W.divideScalar(base.len).sub(base.wrist).multiplyScalar(UPPER+FORE);
+  // limits, in model units; x is measured outward from the body for both arms
+  h.x=a.s*THREE.MathUtils.clamp(a.s*h.x,-.25,.3);
+  h.y=THREE.MathUtils.clamp(h.y,-.5,.3);
+  h.z=THREE.MathUtils.clamp(h.z,-.08,.4);
+  a.goalHand.copy(h);
+  a.goalElbow.copy(E.normalize().sub(base.elbow));
+}
+let last=0,stamp=0;
+window.resetArms=reset;
+window.trackArms=function(now){
+  const dt=Math.min(.1,Math.max(0,now-last)/1000);last=now;
+  const d=window.poseData;
+  if(d&&d.time!==stamp){stamp=d.time;for(const a of arms)read(a,d,d.time);}
+  // connection check: data received -> computed -> applied to the PLAYER arm
+  const line=a=>(a.s>0?'ซ้าย ':'ขวา ')+(now-a.seen>=600?'✗ ไม่เห็นศอก/ข้อมือ':'✓ ขยับ '+Math.round(a.hand.length()*a.w*100)+(a.base?' (คาลิเบรตแล้ว)':' (ตั้งการ์ดนิ่ง 2 วิ)'));
+  window.armStatus='\nv5.3 '+(!d?'รอข้อมูลร่างกาย':test!==0||who!==player?'กดปุ่ม การ์ด เพื่อให้แขนตามกล้อง':'\n'+arms.map(line).join('\n'));
+  const k=1-Math.exp(-dt*18);
+  for(const a of arms){
+    const live=test===0&&who===player&&d&&now-a.seen<600;
+    a.w+=((live?1:0)-a.w)*(1-Math.exp(-dt*10));
+    a.hand.lerp(a.goalHand,k);a.elbow.lerp(a.goalElbow,k);
+    if(a.w<.001||test!==0||who!==player)continue;
+    const G=POSE.guard,base=player.viewHand[a.k],shoulder=player[a.k+'a'].position;
+    const hand=base.clone().addScaledVector(a.hand,a.w);
+    hand.z=Math.max(hand.z,Math.min(base.z,.12));                 // not into the chest
+    hand.x=a.s*Math.max(a.s*hand.x,Math.min(a.s*base.x,-.04));    // arms do not cross through
+    const reach=hand.clone().sub(shoulder);
+    if(reach.length()<.18)hand.copy(shoulder).add(reach.setLength(.18)); // elbow fold limit
+    const pole=V(a.s*.7,-1,0).addScaledVector(a.elbow,a.w*.8);
+    const n=hand.clone().sub(shoulder).normalize();
+    // elbow hint almost parallel to the arm would make the elbow flip
+    if(pole.clone().addScaledVector(n,-pole.dot(n)).length()<.3)pole.set(a.s,-.3,-.3);
+    solveArm(player[a.k+'a'],player[a.k+'e'],hand,pole);
+  }
+};
+reset();
+})();
+</script>
+</body>
+</html>
